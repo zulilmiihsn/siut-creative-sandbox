@@ -10,15 +10,18 @@ export default function GameRoom() {
   const [result, setResult] = useState(null)
   const [countdown, setCountdown] = useState(0)
   const [readyMap, setReadyMap] = useState({})
-  const [isReady, setIsReady] = useState(false)
+  const isReady = Boolean(readyMap[socket.id])
   const [gameStarted, setGameStarted] = useState(false)
   const [showResultModal, setShowResultModal] = useState(false)
 
   useEffect(() => {
     if (!roomId) return
-    socket.emit('join-room', { roomId }, (resp) => {
-      // no-op
+    const join = () => socket.emit('join-room', { roomId }, (resp) => {
+      // no-op for an existing player
+      if (resp?.error) window.location.replace('/')
     })
+    if (socket.connected) join()
+    socket.on('connect', join)
 
     const onUpdate = (payload) => {
       if (payload.roomId === roomId) setPlayers(payload.players)
@@ -35,7 +38,7 @@ export default function GameRoom() {
       if (payload.roomId === roomId) {
         setResult(null)
         setCountdown(0)
-        setGameStarted(false)
+        setGameStarted(true)
         setShowResultModal(false)
       }
     }
@@ -52,7 +55,12 @@ export default function GameRoom() {
       }
     }
     const onReady = (payload) => {
-      if (payload.roomId === roomId) setReadyMap(payload.ready || {})
+      if (payload.roomId !== roomId) return
+      setReadyMap(payload.ready || {})
+      if (!payload.ready?.[socket.id]) {
+        setCountdown(0)
+        setGameStarted(false)
+      }
     }
     socket.on('room-update', onUpdate)
     socket.on('round-result', onRound)
@@ -63,6 +71,8 @@ export default function GameRoom() {
     socket.on('ready-update', onReady)
 
     return () => {
+      socket.off('connect', join)
+      if (socket.connected) socket.emit('leave-room', { roomId })
       socket.off('room-update', onUpdate)
       socket.off('round-result', onRound)
       socket.off('game-start', onStart)
@@ -77,7 +87,6 @@ export default function GameRoom() {
 
   function toggleReady() {
     const next = !isReady
-    setIsReady(next)
     socket.emit('set-ready', { roomId, ready: next })
   }
 
@@ -245,7 +254,7 @@ export default function GameRoom() {
         </section>
         
         <section className="panel p-2 md:p-4 order-1 lg:order-2">
-          <CameraFeed roomId={roomId} countdown={countdown} />
+          <CameraFeed roomId={roomId} countdown={countdown} playing={gameStarted} />
         </section>
       </div>
     </>

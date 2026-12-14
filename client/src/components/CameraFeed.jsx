@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Hands } from '@mediapipe/hands'
-import { Camera } from '@mediapipe/camera_utils'
 import { socket } from '../utils/socket.js'
 import { predictGestureFromLandmarks } from '../utils/model.js'
 
-export default function CameraFeed({ roomId, countdown }) {
+export default function CameraFeed({ roomId, countdown, playing }) {
   const videoRef = useRef(null)
   const canvasRef = useRef(null)
   const [permission, setPermission] = useState('pending')
-  const cameraRef = useRef(null)
+  const playingRef = useRef(false)
   const submittedRef = useRef(false)
   const targetFpsRef = useRef(30) // Target FPS default
   const lastFrameTsRef = useRef(0)
@@ -93,7 +92,7 @@ export default function CameraFeed({ roomId, countdown }) {
     // Emoji overlay removed for better performance
 
            // When countdown reaches 0, submit a gesture (predicted)
-           if (countdown === 0 && roomId && !submittedRef.current) {
+           if (playingRef.current && roomId && !submittedRef.current) {
              submittedRef.current = true
              ;(async () => {
                // Coba deteksi dengan tangan pertama yang terdeteksi
@@ -101,7 +100,7 @@ export default function CameraFeed({ roomId, countdown }) {
                if (handLandmarks && handLandmarks.length > 0) {
                  const pred = await predictGestureFromLandmarks([handLandmarks], canvas.width, canvas.height)
                  
-                 if (pred?.label) {
+                 if (playingRef.current && pred?.label) {
                    socket.emit('submit-gesture', { roomId, gesture: pred.label })
                  } else {
                    submittedRef.current = false
@@ -111,10 +110,13 @@ export default function CameraFeed({ roomId, countdown }) {
                }
              })()
     }
-  }, [countdown, roomId])
+  }, [roomId])
 
   useEffect(() => {
     let isInitialized = false
+    let hands = null
+    let stream = null
+    let frame
     
     async function init() {
       if (isInitialized) return
@@ -131,9 +133,8 @@ export default function CameraFeed({ roomId, countdown }) {
         }
 
         // Coba dengan berbagai constraint
-        let stream = null
         const constraints = [
-          { video: { width: 640, height: 480, facingMode: 'user' } },
+          { video: { width: window.innerWidth < 420 ? 320 : 480, height: window.innerWidth < 420 ? 240 : 360, facingMode: 'user' } }, // Reduced resolution
           { video: { width: 640, height: 480 } },
           { video: true },
           { video: { facingMode: 'user' } }
@@ -142,12 +143,18 @@ export default function CameraFeed({ roomId, countdown }) {
         for (const constraint of constraints) {
           try {
             stream = await navigator.mediaDevices.getUserMedia(constraint)
+            if (!isInitialized) {
+              stream.getTracks().forEach(track => track.stop())
+              return
+            }
             break
           } catch (err) {
+            if (!isInitialized || err.name === 'NotAllowedError') break
             continue
           }
         }
 
+        if (!isInitialized) return
         if (!stream) {
           console.error('[siut.io] All camera constraints failed')
           setPermission('denied')
@@ -164,23 +171,23 @@ export default function CameraFeed({ roomId, countdown }) {
               videoRef.current.onloadedmetadata = resolve
             }
           })
+          if (!isInitialized) return
           await videoRef.current.play()
           
           // Wait a bit more for video to be fully ready
           await new Promise(resolve => setTimeout(resolve, 500))
         }
+        if (!isInitialized) return
         setPermission('granted')
 
         // Setting up MediaPipe Hands
         
         // Coba beberapa CDN untuk MediaPipe
         const cdnUrls = [
-          'https://cdn.jsdelivr.net/npm/@mediapipe/hands/',
-          'https://unpkg.com/@mediapipe/hands@0.4.1646424915/',
-          'https://cdn.skypack.dev/@mediapipe/hands@0.4.1646424915/'
+          'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/',
+          'https://unpkg.com/@mediapipe/hands@0.4.1675469240/'
         ]
         
-        let hands = null
         let handsError = null
         
         for (const cdnUrl of cdnUrls) {
@@ -223,39 +230,31 @@ export default function CameraFeed({ roomId, countdown }) {
         hands.onResults(onResults)
 
 
-        cameraRef.current = new Camera(videoRef.current, {
-          onFrame: async () => {
-            try {
-              const now = performance.now()
-              const minInterval = 1000 / targetFpsRef.current
-              if (now - lastFrameTsRef.current < minInterval) return
-              lastFrameTsRef.current = now
-              
-              
-              // Cek apakah video masih aktif dan hands tersedia
-              if (videoRef.current && videoRef.current.readyState >= 2 && hands && hands.send) {
-                try {
-                  await hands.send({ image: videoRef.current })
-                } catch (e) {
-                  console.warn('[siut.io] Hands processing error:', e)
-                  // Jika hands error, coba restart
-                  if (e.message?.includes('MediaPipe') || e.message?.includes('wasm')) {
-                    console.warn('MediaPipe error, coba refresh halaman')
-                  }
-                }
-              }
-            } catch (e) {
-              console.warn('[siut.io] Frame processing error:', e)
+        // Reuse the stream opened above, so the browser owns a single camera session.
+        const onFrame = async (now) => {
+          try {
+            if (document.hidden || now - lastFrameTsRef.current < 1000 / targetFpsRef.current) return
+            lastFrameTsRef.current = now
+            // Cek apakah video masih aktif dan hands tersedia
+            if (videoRef.current?.readyState >= 2 && hands?.send) {
+              await hands.send({ image: videoRef.current })
             }
-          },
-          width: window.innerWidth < 420 ? 320 : 480, // Reduced resolution
-          height: window.innerWidth < 420 ? 240 : 360
-        })
-        
-        
-        cameraRef.current.start()
+          } catch (e) {
+            // Jika hands error, coba restart
+            console.warn('[siut.io] Hands processing error:', e)
+            if (isInitialized) {
+              setPermission('error')
+              stream.getTracks().forEach(track => track.stop())
+              isInitialized = false
+            }
+          } finally {
+            if (isInitialized) frame = requestAnimationFrame(onFrame)
+          }
+        }
+        frame = requestAnimationFrame(onFrame)
       } catch (e) {
         console.error('[siut.io] Camera initialization error:', e)
+        stream?.getTracks().forEach(track => track.stop())
         setPermission('denied')
         isInitialized = false
       }
@@ -265,8 +264,8 @@ export default function CameraFeed({ roomId, countdown }) {
       isInitialized = false
       try {
         // Stop camera and cleanup
-        cameraRef.current?.stop()
-        const tracks = videoRef.current?.srcObject?.getTracks?.() || []
+        cancelAnimationFrame(frame)
+        const tracks = stream?.getTracks() || []
         tracks.forEach((t) => t.stop())
         
         // Cleanup MediaPipe hands
@@ -292,10 +291,11 @@ export default function CameraFeed({ roomId, countdown }) {
 
   // Reset submitted flag when countdown resets (non-zero)
   useEffect(() => {
-    if (countdown > 0) {
+    playingRef.current = playing
+    if (!playing || countdown > 0) {
       submittedRef.current = false
     }
-  }, [countdown])
+  }, [countdown, playing])
 
   // Optimized FPS management based on visibility and device
   useEffect(() => {
@@ -318,10 +318,8 @@ export default function CameraFeed({ roomId, countdown }) {
     const visHandler = () => {
       updateFps()
       // Pause/resume camera saat tab tidak aktif
-      if (document.hidden) {
-        cameraRef.current?.stop()
-      } else if (permission === 'granted') {
-        cameraRef.current?.start()
+      for (const track of videoRef.current?.srcObject?.getVideoTracks() || []) {
+        track.enabled = !document.hidden
       }
     }
     
@@ -352,6 +350,13 @@ export default function CameraFeed({ roomId, countdown }) {
       {/* Preview canvas (visible) */}
       <div className="relative aspect-video bg-slate-900 rounded-xl overflow-hidden">
         <canvas ref={canvasRef} className="absolute inset-0 w-full h-full"></canvas>
+        {permission !== 'granted' && (
+          <p role="status" className="absolute inset-0 grid place-items-center p-5 text-center text-slate-100">
+            {permission === 'pending' ? 'Menunggu izin kamera…' : permission === 'denied'
+              ? 'Kamera tidak tersedia. Periksa izin kamera lalu muat ulang halaman.'
+              : 'Deteksi tangan gagal dimuat. Periksa koneksi lalu muat ulang halaman.'}
+          </p>
+        )}
         
         {/* Overlay gerakan - Competitive Style */}
         <div className="absolute top-3 left-3 bg-gradient-to-r from-slate-800/90 to-slate-900/90 backdrop-blur-md text-white rounded-2xl px-4 py-3 select-none border-2 border-purple-500/30 shadow-lg">
@@ -380,7 +385,7 @@ export default function CameraFeed({ roomId, countdown }) {
           </div>
         )}
         
-        {countdown === 0 && !submittedRef.current && (
+        {playing && !submittedRef.current && (
           <div className="absolute bottom-3 right-3 bg-gradient-to-r from-green-500/20 to-emerald-500/20 border-2 border-green-500/50 text-green-400 rounded-xl px-4 py-2 text-sm font-bold animate-victory-pulse">
             Siap main! ✓
           </div>

@@ -1,18 +1,23 @@
 import express from 'express';
 import http from 'http';
+import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
 import cors from 'cors';
 import { nanoid } from 'nanoid';
 
 const app = express();
-app.use(cors());
+const production = process.env.NODE_ENV === 'production';
+if (!production) app.use(cors());
 app.use(express.json());
 
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: {
-    origin: '*',
-    methods: ['GET', 'POST']
+  maxHttpBufferSize: 4096,
+  cors: { origin: !production },
+  allowRequest(req, accept) {
+    const origin = req.headers.origin;
+    const host = process.env.RENDER_EXTERNAL_HOSTNAME || req.headers.host;
+    accept(null, !production || origin === `https://${host}`);
   }
 });
 
@@ -28,10 +33,41 @@ const io = new Server(server, {
 //     countdownActive: boolean
 //   }
 // }
-const rooms = {};
+const rooms = Object.create(null);
+
+function playerName(name) {
+  return typeof name === 'string' && name.trim() ? name.trim().slice(0, 32) : 'Player';
+}
+
+function cancelRound(room) {
+  clearInterval(room.timer);
+  room.countdownActive = false;
+  room.playing = false;
+  room.gestures = {};
+  for (const id of Object.keys(room.players)) room.ready[id] = false;
+  io.to(room.id).emit('ready-update', { roomId: room.id, ready: room.ready });
+}
 
 
 io.on('connection', (socket) => {
+  let windowStart = Date.now();
+  let events = 0;
+  socket.use(([event, data, ack], next) => {
+    if (Date.now() - windowStart >= 1000) {
+      windowStart = Date.now();
+      events = 0;
+    }
+    if (++events > 30) return socket.disconnect(true);
+    if (event === 'list-rooms') {
+      if (typeof data === 'function') next();
+      return;
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+    if (ack !== undefined && typeof ack !== 'function') return;
+    if (event !== 'create-room' && typeof data.roomId !== 'string') return;
+    next();
+  });
+
   // Lobby: list available rooms (rooms with < 2 players)
   socket.on('list-rooms', (callback) => {
     const list = Object.values(rooms)
@@ -43,10 +79,12 @@ io.on('connection', (socket) => {
 
   // Create room
   socket.on('create-room', ({ name } = {}, callback) => {
+    leaveRoom();
     const roomId = nanoid(6);
     rooms[roomId] = { id: roomId, createdAt: Date.now(), players: {}, gestures: {}, ready: {}, round: 1, countdownActive: false };
     socket.join(roomId);
-    rooms[roomId].players[socket.id] = { id: socket.id, name: name || 'Player', joinedAt: Date.now() };
+    socket.data.roomId = roomId;
+    rooms[roomId].players[socket.id] = { id: socket.id, name: playerName(name), joinedAt: Date.now() };
     rooms[roomId].ready[socket.id] = false;
     callback?.({ roomId });
     io.to(roomId).emit('room-update', { roomId, players: Object.values(rooms[roomId].players) });
@@ -61,12 +99,20 @@ io.on('connection', (socket) => {
       callback?.({ error: 'ROOM_NOT_FOUND' });
       return;
     }
+    if (room.players[socket.id]) {
+      callback?.({ ok: true, roomId });
+      socket.emit('room-update', { roomId, players: Object.values(room.players) });
+      socket.emit('ready-update', { roomId, ready: room.ready });
+      return;
+    }
     if (Object.keys(room.players).length >= 2) {
       callback?.({ error: 'ROOM_FULL' });
       return;
     }
+    leaveRoom();
     socket.join(roomId);
-    room.players[socket.id] = { id: socket.id, name: name || 'Player', joinedAt: Date.now() };
+    socket.data.roomId = roomId;
+    room.players[socket.id] = { id: socket.id, name: playerName(name), joinedAt: Date.now() };
     room.ready[socket.id] = false;
     callback?.({ ok: true, roomId });
     io.to(roomId).emit('room-update', { roomId, players: Object.values(room.players) });
@@ -77,8 +123,8 @@ io.on('connection', (socket) => {
   // Player ready toggle
   socket.on('set-ready', ({ roomId, ready }) => {
     const room = rooms[roomId];
-    if (!room || !room.players[socket.id]) return;
-    room.ready[socket.id] = !!ready;
+    if (!room?.players[socket.id] || typeof ready !== 'boolean' || room.countdownActive || room.playing) return;
+    room.ready[socket.id] = ready;
     io.to(roomId).emit('ready-update', { roomId, ready: room.ready });
     
     const playerIds = Object.keys(room.players);
@@ -93,7 +139,7 @@ io.on('connection', (socket) => {
   // Start game countdown
   socket.on('start-game', ({ roomId }) => {
     const room = rooms[roomId];
-    if (!room) return;
+    if (!room?.players[socket.id]) return;
     
     const playerIds = Object.keys(room.players);
     const allReady = playerIds.length >= 2 && playerIds.every((id) => room.ready[id]);
@@ -106,7 +152,7 @@ io.on('connection', (socket) => {
   // Countdown function
   function startCountdown(roomId) {
     const room = rooms[roomId];
-    if (!room || room.countdownActive) return;
+    if (!room || room.countdownActive || room.playing) return;
     
     room.countdownActive = true;
     let countdown = 3;
@@ -114,14 +160,16 @@ io.on('connection', (socket) => {
     // Send initial countdown
     io.to(roomId).emit('countdown-start', { roomId, countdown });
     
-    const countdownInterval = setInterval(() => {
+    room.timer = setInterval(() => {
       countdown--;
       if (countdown > 0) {
         io.to(roomId).emit('countdown-start', { roomId, countdown });
       } else {
         // Countdown finished, start game
-        clearInterval(countdownInterval);
+        clearInterval(room.timer);
         room.countdownActive = false;
+        room.playing = true;
+        room.timer = setTimeout(() => cancelRound(room), 15000);
         room.gestures = {};
         io.to(roomId).emit('game-start-countdown', { roomId });
         io.to(roomId).emit('round-start', { roomId, round: room.round });
@@ -132,7 +180,8 @@ io.on('connection', (socket) => {
   // Submit gesture
   socket.on('submit-gesture', ({ roomId, gesture }) => {
     const room = rooms[roomId];
-    if (!room) return;
+    if (!room?.playing || !room.players[socket.id] || room.gestures[socket.id]) return;
+    if (!['rock', 'paper', 'scissors'].includes(gesture)) return;
     room.gestures[socket.id] = gesture; // 'rock' | 'paper' | 'scissors'
 
     const playerIds = Object.keys(room.players);
@@ -169,33 +218,39 @@ io.on('connection', (socket) => {
       room.round += 1;
       room.gestures = {};
       // Reset ready for next round
-      Object.keys(room.ready).forEach((id) => (room.ready[id] = false));
-      io.to(roomId).emit('ready-update', { roomId, ready: room.ready });
+      cancelRound(room);
     }
   });
 
-  socket.on('disconnecting', () => {
-    const joinedRooms = Array.from(socket.rooms).filter((r) => r !== socket.id);
-    joinedRooms.forEach((roomId) => {
-      const room = rooms[roomId];
-      if (!room) return;
-      delete room.players[socket.id];
-      delete room.gestures[socket.id];
-      if (room.ready) delete room.ready[socket.id];
-      io.to(roomId).emit('room-update', { roomId, players: Object.values(room.players) });
-      io.to(roomId).emit('ready-update', { roomId, ready: room.ready });
-      // Auto clean empty rooms
-      if (Object.keys(room.players).length === 0) {
-        delete rooms[roomId];
-      }
-      io.emit('rooms-update');
-    });
+  function leaveRoom() {
+    const { roomId } = socket.data;
+    const room = rooms[roomId];
+    if (!room) return;
+    socket.leave(roomId);
+    delete socket.data.roomId;
+    delete room.players[socket.id];
+    delete room.ready[socket.id];
+    io.to(roomId).emit('room-update', { roomId, players: Object.values(room.players) });
+    cancelRound(room);
+    // Auto clean empty rooms
+    if (Object.keys(room.players).length === 0) {
+      delete rooms[roomId];
+    }
+    io.emit('rooms-update');
+  }
+  socket.on('leave-room', ({ roomId }) => {
+    if (socket.data.roomId === roomId) leaveRoom();
   });
+  socket.on('disconnecting', leaveRoom);
 });
 
-app.get('/', (_req, res) => {
+app.get('/healthz', (_req, res) => {
   res.json({ status: 'ok', service: 'rps-gesture-server' });
 });
+
+const dist = fileURLToPath(new URL('../client/dist/', import.meta.url));
+app.use(express.static(dist));
+app.get('/room/:roomId', (_req, res) => res.sendFile('index.html', { root: dist }));
 
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
