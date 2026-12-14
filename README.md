@@ -16,8 +16,8 @@ wrangler dev --local
 ```
 
 Wrangler menjalankan build Vite dengan `--mode cloudflare` secara otomatis.
-Untuk menerbitkan, pastikan akun memakai Workers Free dan nama Worker `siut-io`
-belum digunakan layanan lain. Jalankan `wrangler deploy --dry-run` untuk memeriksa
+Untuk memperbarui aplikasi, pastikan akun memakai Workers Free dan Worker `siut`
+adalah milik proyek ini. Jalankan `wrangler deploy --dry-run` untuk memeriksa
 bundle, kemudian `wrangler deploy` dari akun yang dituju. Jangan menyimpan token
 di repositori. Periksa `/healthz` dan uji satu ronde dari dua perangkat.
 
