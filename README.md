@@ -1,5 +1,28 @@
 # siut.io
 
+## Cloudflare Workers Free
+
+Cabang Cloudflare menyajikan aplikasi React dan WebSocket pada satu alamat HTTPS.
+MediaPipe memproses kamera di browser. Server menerima nama pemain dan hasil gestur.
+Satu Durable Object berbasis SQLite mengelola lobi dan maksimal 100 koneksi aktif.
+Room bersifat sementara dan dihapus saat semua pemain keluar.
+
+Gunakan Bun, Wrangler 4, dan kedua lockfile npm yang sudah ada. Dari direktori utama jalankan
+
+```sh
+npm ci --prefix client --include=dev
+npm ci --prefix server --omit=dev
+wrangler dev --local
+```
+
+Wrangler menjalankan build Vite dengan `--mode cloudflare` secara otomatis.
+Untuk menerbitkan, pastikan akun memakai Workers Free dan nama Worker `siut-io`
+belum digunakan layanan lain. Jalankan `wrangler deploy --dry-run` untuk memeriksa
+bundle, kemudian `wrangler deploy` dari akun yang dituju. Jangan menyimpan token
+di repositori. Periksa `/healthz` dan uji satu ronde dari dua perangkat.
+
+Bagian di bawah menjelaskan cara menjalankan varian lokal dengan server Socket.IO.
+
 Skeleton fullstack siut.io: React (Vite) + TailwindCSS, Express + Socket.io, MediaPipe Hands, dan placeholder TensorFlow.js.
 
 ## Struktur Folder

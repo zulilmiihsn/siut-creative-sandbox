@@ -7,13 +7,22 @@ export default function RoomControls() {
   const [name, setName] = useState('')
   const [rooms, setRooms] = useState([])
   const [loading, setLoading] = useState(false)
+  const [connected, setConnected] = useState(socket.connected)
   const navigate = useNavigate()
 
   useEffect(() => {
-    fetchRooms()
+    const onConnect = () => { setConnected(true); fetchRooms() }
+    const onDisconnect = () => { setConnected(false); setRooms([]); setLoading(false) }
+    socket.on('connect', onConnect)
+    socket.on('disconnect', onDisconnect)
+    if (socket.connected) onConnect()
     const onRoomsUpdate = () => fetchRooms()
     socket.on('rooms-update', onRoomsUpdate)
-    return () => socket.off('rooms-update', onRoomsUpdate)
+    return () => {
+      socket.off('rooms-update', onRoomsUpdate)
+      socket.off('connect', onConnect)
+      socket.off('disconnect', onDisconnect)
+    }
   }, [])
 
   function fetchRooms() {
@@ -23,6 +32,7 @@ export default function RoomControls() {
   }
 
   function createRoom() {
+    if (!connected) return
     setLoading(true)
     socket.emit('create-room', { name }, ({ roomId }) => {
       setLoading(false)
@@ -31,7 +41,7 @@ export default function RoomControls() {
   }
 
   function joinRoom(roomId) {
-    if (!roomId || !name) return
+    if (!roomId || !name || !connected) return
     setLoading(true)
     socket.emit('join-room', { roomId, name }, (resp) => {
       setLoading(false)
@@ -42,6 +52,7 @@ export default function RoomControls() {
 
   return (
     <div className="grid gap-4 md:gap-6">
+      {!connected && <p role="status">Menghubungkan ke lobi…</p>}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 md:gap-4 items-end">
         <div>
           <label className="block text-xs md:text-sm text-slate-300 mb-1">Nama Kamu</label>
@@ -54,7 +65,7 @@ export default function RoomControls() {
           />
         </div>
         <div className="flex gap-2 md:gap-3">
-          <button onClick={createRoom} disabled={loading || !name} className="btn-primary disabled:opacity-50 focusable h-10 md:h-12 text-sm md:text-base flex-1"><PlusCircle className="w-4 h-4 md:w-5 md:h-5"/> <span className="hidden sm:inline">Bikin Room Baru</span><span className="sm:hidden">Bikin Room</span></button>
+          <button onClick={createRoom} disabled={!connected || loading || !name} className="btn-primary disabled:opacity-50 focusable h-10 md:h-12 text-sm md:text-base flex-1"><PlusCircle className="w-4 h-4 md:w-5 md:h-5"/> <span className="hidden sm:inline">Bikin Room Baru</span><span className="sm:hidden">Bikin Room</span></button>
           <button onClick={fetchRooms} className="btn-glass h-10 md:h-12 focusable text-sm md:text-base"><span className="hidden sm:inline">Refresh</span><span className="sm:hidden">↻</span></button>
         </div>
       </div>
