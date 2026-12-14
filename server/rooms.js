@@ -192,7 +192,7 @@ export function setupRooms(io) {
           round: room.round,
           players: [a, b],
           gestures: { [a]: gestureA, [b]: gestureB },
-          resul
+          result
         });
 
         room.round += 1;
