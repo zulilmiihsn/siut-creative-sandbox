@@ -1,11 +1,15 @@
+import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
-import fs from 'fs'
 
-// https://vitejs.dev/config/
+const noopSocket = fileURLToPath(new URL('./src/utils/noopSocket.js', import.meta.url))
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
+  const isCloudflare = mode === 'cloudflare'
   const useHttps = env.HTTPS === 'true' || env.HTTPS === '1'
+
   let https = false
   if (useHttps) {
     try {
@@ -17,26 +21,31 @@ export default defineConfig(({ mode }) => {
           cert: fs.readFileSync(certPath)
         }
       } else {
-        https = true // self-signed by Vite
+        https = true
       }
     } catch {
       https = true
     }
   }
+
   return {
     plugins: [react()],
+    resolve: isCloudflare
+      ? { alias: { 'socket.io-client': noopSocket } }
+      : undefined,
     server: {
       port: 5173,
       open: true,
       https
     },
     build: {
+      target: 'es2020',
       rollupOptions: {
         output: {
           manualChunks: {
-            tfjs: ['@tensorflow/tfjs-core', '@tensorflow/tfjs-converter', '@tensorflow/tfjs-backend-webgl'],
-            mediapipe: ['@mediapipe/hands', '@mediapipe/camera_utils'],
-            vendor: ['react', 'react-dom', 'react-router-dom', 'socket.io-client', 'lucide-react']
+            vendor: isCloudflare
+              ? ['react', 'react-dom', 'react-router-dom']
+              : ['react', 'react-dom', 'react-router-dom', 'socket.io-client']
           }
         }
       },
@@ -51,5 +60,3 @@ export default defineConfig(({ mode }) => {
     }
   }
 })
-
-

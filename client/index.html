@@ -1,20 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="id">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>siut.io</title>
-    <meta name="theme-color" content="#0ea5e9" />
-    <link rel="icon" href="/favicon.png" type="image/png" />
-    <link rel="apple-touch-icon" href="/favicon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <meta name="theme-color" content="#f5ecd6" />
+    <meta name="description" content="Main batu, gunting, kertas lewat kamera. Buat room, ajak teman, dan tunjukkan gerakanmu saat hitungan habis." />
+    <title>Ayo Siut! — Batu Gunting Kertas</title>
+    <link rel="icon" href="/bolt.svg" type="image/svg+xml" />
+    <link rel="preload" href="/barlow.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/outfit.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" as="image" type="image/webp" imagesrcset="/duel-small.webp 720w, /duel-large.webp 1320w" imagesizes="(max-width: 420px) 86vw, (max-width: 900px) 410px, min(55vw, 74vh)" fetchpriority="high" />
   </head>
-  <body class="bg-gradient-to-b from-slate-900 to-slate-800 text-white min-h-screen">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
-  </html>
-
-
+</html>
